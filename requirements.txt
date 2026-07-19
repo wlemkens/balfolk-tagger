@@ -1,0 +1,22 @@
+# Balfolk dance classifier — Stage 0/1 dependencies.
+#
+# GPU note: this box has an RTX 5070 Ti Laptop (Blackwell, sm_120). The default
+# PyPI torch wheels may not include sm_120 kernels. Install torch from the CUDA
+# 12.8 index FIRST, then the rest:
+#
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#   pip install -r requirements.txt
+#
+# Verify the GPU is usable:
+#   python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+
+numpy
+librosa            # rhythm/tempo features + audio loading fallback
+soundfile          # fast audio decode
+scikit-learn       # baseline head (LogisticRegression) + metrics
+joblib             # model artifact (de)serialization
+panns_inference    # default pretrained audio backbone (AudioSet CNN14, 2048-d)
+mutagen            # in-place genre-tag writes for the verification tool (src/verify.py)
+
+# torch / torchaudio: install via the cu128 index above, not from here.
+# cleanlab        # Stage 2 label cleaning — uncomment when you get there.
