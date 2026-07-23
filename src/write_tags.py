@@ -96,8 +96,9 @@ def _selfcheck():
     changes, skipped = rows_to_changes(rows, tau=0.35)
     paths = [p for p, _ in changes]
     assert paths == ["a.mp3", "b.mp3"], paths
-    assert set(dict(changes)["a.mp3"]) == {
-        "Branle de Noirmoutier", "Branle de l'épine", "Ronde de l'épine"}
+    # equivalence: a predicted canonical writes only the first member (not all siblings)
+    assert dict(changes)["a.mp3"] == ["Branle de Noirmoutier"]
+    # subsumption: a specific still also writes the general it subsumes into
     assert dict(changes)["b.mp3"] == ["Bourrée de la Grand Potterie", "Bourrée in 3"]
     assert skipped == {"error": 1, "medley": 1, "unknown": 1, "low_conf": 1}, skipped
     print("write_tags.py self-check OK")

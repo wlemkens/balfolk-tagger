@@ -30,7 +30,7 @@ import argparse
 import csv
 import os
 
-from data import MEDLEY_LABELS, track_key
+from data import MEDLEY_LABELS, is_combo, rare_orphans, track_key
 
 QUEUE_COLS = ["path", "tag_label", "pred", "pred_conf", "top3", "source"]
 
@@ -112,6 +112,21 @@ def from_index(index_csvs: list[str], labels: set[str], predictions: str | None,
     return out
 
 
+def _single_dance_pairs(index_csvs: list[str]) -> list[tuple[str, str]]:
+    """(path, dance) rows from the index CSV(s), single-dance only (combos/medleys skipped) —
+    the training-class view used to find rare orphan classes."""
+    pairs = []
+    for idx in index_csvs:
+        if not os.path.exists(idx):
+            continue
+        with open(idx, newline="") as f:
+            for r in csv.DictReader(f):
+                d = (r.get("dance") or "").strip()
+                if d and not is_combo(d):
+                    pairs.append((r["path"], d))
+    return pairs
+
+
 def write_queue(rows: list[dict], out_path: str, exclude: set[str]) -> int:
     kept = [r for r in rows if track_key(r["path"]) not in exclude]  # exclude holds track_key()s
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
@@ -126,6 +141,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--uncertain", action="store_true", help="tracks tagged with an uncertain/medley label")
+    src.add_argument("--rare", action="store_true",
+                     help="tracks of rare classes (< min-per-class) with no subsumption rescue")
     src.add_argument("--disagree", action="store_true", help="confident network disagreements (mislabel suspects)")
     src.add_argument("--low-conf", action="store_true", help="low network confidence")
     src.add_argument("--medley", action="store_true", help="tracks the network flagged as a medley")
@@ -135,12 +152,24 @@ def main():
                     help="index CSV(s) for --uncertain (and label enrichment)")
     ap.add_argument("--disagree-conf", type=float, default=0.5, help="min confidence for --disagree")
     ap.add_argument("--max-conf", type=float, default=0.4, help="max confidence for --low-conf")
+    ap.add_argument("--min-per-class", type=int, default=5, help="rare-class threshold for --rare")
     ap.add_argument("--verified", default="data/verified.csv", help="confirmed-ledger to exclude")
     ap.add_argument("--out", default="data/queue.csv")
     args = ap.parse_args()
 
     if args.uncertain:
         rows = from_index(args.index, MEDLEY_LABELS, args.predictions, "uncertain")
+    elif args.rare:
+        orphans = rare_orphans(_single_dance_pairs(args.index), args.min_per_class)
+        print(f"{len(orphans)} orphan classes (< {args.min_per_class} tracks, no subsumption):")
+        for lab, c in orphans:
+            print(f"  {c:3d}  {lab}")
+        if orphans:
+            print("\n# to augment training, add a parent for each under `subsumes:` in src/dances.yaml:")
+            for lab, _ in orphans:
+                print(f'#   "{lab}": "<general dance>"')
+        rows = from_index(args.index, {l for l, _ in orphans}, args.predictions, "rare-orphan")
+        rows.sort(key=lambda r: (r["tag_label"], r["path"]))  # group same-dance tracks together
     else:
         if not args.predictions:
             ap.error("--disagree/--low-conf/--all require --predictions")
@@ -177,6 +206,24 @@ def _selfcheck():
     excl = {track_key("/home/u/Music/balfolk-source-data/Esquisse/2007 - Dual/03 Splinn.mp3")}
     twin = [{"path": "/home/u/Music/balfolk-tagged-data/Esquisse/2007 - Dual/03 Splinn.mp3"}]
     assert [r for r in twin if track_key(r["path"]) not in excl] == [], "twin not excluded"
+
+    # --rare wiring: single-dance pairs -> rare_orphans -> from_index queue rows
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        idx = os.path.join(d, "tracks.csv")
+        with open(idx, "w", newline="") as f:
+            w = csv.writer(f); w.writerow(["path", "dance"])
+            w.writerows([("w1", "Wals"), ("w2", "Wals"), ("w3", "Wals"),   # not rare (3)
+                         ("z1", "Zeta"), ("a1", "Alpha"), ("z2", "Zeta"), ("a2", "Alpha"),  # rare, interleaved
+                         ("c1", "Wals - Jig")])                            # combo skipped
+        pairs = _single_dance_pairs([idx])
+        assert ("c1", "Wals - Jig") not in pairs, pairs       # combo excluded
+        orphans = rare_orphans(pairs, min_per_class=3)
+        assert orphans == [("Alpha", 2), ("Zeta", 2)], orphans  # both rare, no parent
+        rows = from_index([idx], {l for l, _ in orphans}, None, "rare-orphan")
+        rows.sort(key=lambda r: (r["tag_label"], r["path"]))    # same grouping as --rare
+        assert [r["tag_label"] for r in rows] == ["Alpha", "Alpha", "Zeta", "Zeta"], rows  # grouped by dance
+        assert rows[0]["source"] == "rare-orphan"
     print("build_queue.py self-check OK")
 
 

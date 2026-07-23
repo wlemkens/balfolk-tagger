@@ -147,12 +147,15 @@ def copy_to_clipboard(text: str) -> bool:
 
 
 def write_genre(path: str, label: str) -> None:
-    """Set the genre tag in place (mutagen; only the tag block changes)."""
+    """Set the genre tag in place (mutagen; only the tag block changes). Applies the
+    equivalence/subsumption output rules (expand_labels): a confirmed canonical writes just the
+    first member, a non-first equivalent also gets the first, a subsumed specific also the general."""
     import mutagen
+    from data import expand_labels
     f = mutagen.File(path, easy=True)
     if f is None:
         raise ValueError(f"mutagen can't read {path}")
-    f["genre"] = [label]
+    f["genre"] = expand_labels(label)
     f.save()
 
 
@@ -317,7 +320,7 @@ def render(console, row, i, total, n_confirmed, cur_label, pos, dur, paused, pri
     if flash:
         t.append(f"\n  {flash}\n", style="bold green")
     t.append("\n  [space] play/pause  [f/→ b/←] seek  [1-3] pick suggestion  [l] relabel  "
-             "[c] confirm  [i] path  [t/a] copy title/band  [p] prev  [s] skip  [q] quit", style="dim")
+             "[c] confirm  [i] path  [y] copy  [p] prev  [s] skip  [q] quit", style="dim")
     console.clear()
     console.print(Panel(t, title=f"verify  {i+1}/{total}   confirmed: {n_confirmed}",
                         border_style="cyan"))
@@ -374,16 +377,10 @@ def run(args):
             flash = ""    # any real keypress clears the previous status
             if key == "i":
                 show_path = not show_path
-            elif key == "t":
-                flash = f"copied title: {title}" if copy_to_clipboard(title) \
+            elif key == "y":
+                text = f"{title} by {artist}" if artist else title
+                flash = f"copied: {text}" if copy_to_clipboard(text) \
                     else "no clipboard tool (install xclip / wl-clipboard)"
-            elif key == "a":
-                if not artist:
-                    flash = "no artist tag on this file"
-                elif copy_to_clipboard(artist):
-                    flash = f"copied band: {artist}"
-                else:
-                    flash = "no clipboard tool (install xclip / wl-clipboard)"
             elif key == " ":
                 mpv.cmd("cycle", "pause")
             elif key in ("f", "RIGHT"):

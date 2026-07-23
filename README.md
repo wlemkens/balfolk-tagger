@@ -135,3 +135,12 @@ python src/data.py     # metadata parsing + leakage-safe track split
 | `src/verify.py`     | interactive listen/confirm/relabel; writes tags + ledger |
 | `src/write_tags.py` | write predicted labels back into genre tags |
 | `src/merge_source.py`| fold a new audio source into the index |
+
+
+## TODO Find extra tracks for
+- Rond de Barbâtre
+- Carnaval de Lantz
+- Sept Saut
+- Drumul Dracului
+
+Galop Nantais (Esquise)

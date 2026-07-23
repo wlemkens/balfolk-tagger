@@ -1,0 +1,128 @@
+# Domain dance-label configuration. Loaded by src/dances.py; used everywhere via that module.
+# THREE distinct relationships — don't mix them up:
+#   aliases      same dance, different spelling. Collapsed to the reference; only the reference
+#                is ever trained or written back. The variant never reappears.
+#   equivalence  different dances, identical music. Collapsed to one training class (first entry
+#                = canonical). At output: an untagged/predicted track gets ONLY the first member;
+#                a track already tagged with a non-first member keeps it and also gets the first.
+#   subsumes     a specific dance that also counts as a more general one (specific -> general).
+#                Training: a RARE specific (< min_per_class) is relabeled to the general so its
+#                tracks aren't lost; a specific with enough tracks keeps its own class and also
+#                emits the general at output.
+
+# Canonical spelling / alias merges (variant -> reference), applied before routing.
+# (Ridée trizek and the various Mazurka-in-N are NOT merged — confirmed distinct dances.)
+aliases:
+  "Kas Abarh": "Kas a-barh"
+  "Kas a barh": "Kas a-barh"
+  "Gavotte caresse": "Gavotte de Grenoble"          # same dance, different name
+  "Ridée 6 temps": "Ridée"
+  "Laridé 6 temps": "Ridée"                          # Laridé 6 temps groups with Ridée
+  "Laridé de Locminé": "Laridé"
+  "Valse ecossaisse": "Wals écossaise"
+  "Valse ecossaise": "Wals écossaise"
+  "Gavotte des Montagnes - Ton Simpl": "Gavotte de Montagnes Ton Simpl"
+  "Gavotte des montagnes - Ton Simpl": "Gavotte de Montagnes Ton Simpl"
+  "Gavotte des Montagnes - Ton double": "Gavotte de Montagnes Ton double"
+  "Gavotte des montagnes - Ton double": "Gavotte de Montagnes Ton double"
+  "Chapeloise": "Jig"
+  "Chappeloise": "Chapelloise"
+  "Chapelloise": "Jig"
+  # spelling/spacing/language variants folded into EXISTING vocab classes (recovers untagged tracks)
+  "finskogpols": "Finnskoggpols"
+  "finnskopols": "Finnskoggpols"
+  "Finskogpols": "Finnskoggpols"
+  "bal limousin": "Bal Limousine"
+  "an dro": "Andro"
+  "Fadango": "Fandango"
+  "kash a-barzh": "Kas a-barh"
+  "sjottish": "Schottis"
+  "kost ar c'hoat": "Kost ar c'hoad"
+  "cost 'r choat": "Kost ar c'hoad"
+  "kost-r-c'hoat": "Kost ar c'hoad"
+  "rond de st. vincent": "Rond de Saint-Vincent"
+  "rond de st.-vincent": "Rond de Saint-Vincent"
+  "rond de st vincent": "Rond de Saint-Vincent"
+  "Bransle de l'épine": "Branle de l'épine"
+  "Bourrée des Grandes Potteries": "Bourrée de la Grande Potterie"
+
+# Musically indistinguishable dances (first entry = canonical). Exact-match on the genre tag;
+# accents/apostrophes must match.
+equivalence:
+  - ["Branle de Noirmoutier", "Branle de l'épine", "Ronde de l'épine"]
+  - ["Tovercirkel", "Contradans"]
+
+# Specific -> general. Rare specifics fold into the general for training; kept specifics also
+# emit the general at output.
+subsumes:
+  "Bourrée de la Grand Potterie": "Bourrée in 3"
+  "Montagnarde": "Bourrée in 3"
+  "La Gavre": "Jig"
+  "Sbrando": "Tovercirkel"
+  "Jeni Jol": "Scottish"
+  "Ländler": "Hanterdro"
+  "Mazurka Crëole": "Scottish Impaire"
+  "Saia da Carilona": "Tovercirkel"
+  "Rond de l'Epine": "Rondeau en couple"
+  "Rond de Barbâtre": "Laridé"
+  "Andro reournée": "Andro"
+  "Avant-deux Cercle": "Avant-deux trois figures"
+  "Biguine": "Scottish"
+  "Boerenplof": "Scottish"
+  "Bourrée planière": "Bourrée in 3"
+  "Branle de la fosse aux loups": "Rondeau en châine"
+  "Branle des chevaux": "Scottish"
+  "Bravade": "Scottish"
+  "Cadrille": "Scottish"
+  "Carillon": "Scottish"
+  "Charleston": "Scottish"
+  "Flikker": "Polka"
+  "Suite Loudéac Baleu": "Rond de Loudéac"
+
+# Dances the title-lookup (src/dance_from_title.py) should recognize but that aren't yet in the
+# data-derived vocabulary — recognizing them lets untagged tracks be tagged; a re-scan then makes
+# them real classes. Edit freely as you confirm the repertoire.
+extra_dances:
+  - "Chapelloise"            # staple balfolk mixer — absent from the data-derived vocab
+  - "Hornpipe"
+  - "Sardana"
+  - "Havanera"
+  - "Pizzica"
+  - "Rant"
+  # Basque repertoire (Patxi eta Konpania) — recognized for labeling; too few tracks each to train
+  - "Jauzi"
+  - "Zortzikoa"
+  - "Mutil dantza"
+  # other distinct dances seen only on untagged tracks so far (low counts — labeling, not training)
+  - "Dreher"
+  - "Saut béarnais"
+  - "Stigvals"
+
+# Bracketed title tags that mean the track is a LISTENING piece, not a dance -> 'Geen dans'.
+non_dance_title_tags:
+  - "chanson"
+  - "chant"
+  - "song"
+  - "lied"
+  - "kerstlied"
+  - "mélodie"
+  - "melodie"
+  - "a cappella"
+  - "a capella"
+  - "ballade"
+
+# Junk / non-dance tags dropped entirely (neither trained nor held out).
+drop_labels:
+  - "Balfolk"
+
+# Suite/medley labels: one recording strings several movements together, so a clip is only one
+# movement, mislabeled as the whole suite. Matched EXACTLY (not substring). Excluded from training
+# (routed to combos.csv), kept for whole-track inference.
+# NOTE: "Plinn", "Gavotte des montagnes" (bare) and "Trikot de kas abarh" are provisional but
+# UNCERTAIN (may be single movements / standalone) — see data/to_verify.md.
+medley_labels:
+  - "Suite Plinn"
+  - "Suite Gavottes des montagnes"
+  - "Plinn"                    # bare name: probably medley/ton-simpl — verify
+  - "Gavotte des montagnes"    # bare name: probably medley/ton-simpl — verify
+  - "Trikot de kas abarh"      # maybe standalone — verify

@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from dances import DANCE_EQUIVALENCE, DANCE_SUBSUMES, LABEL_ALIASES  # re-exported for callers
+from dances import (  # config lives in dances.yaml, loaded by dances.py; re-exported for callers
+    DANCE_EQUIVALENCE, DANCE_SUBSUMES, DROP_LABELS, LABEL_ALIASES, MEDLEY_LABELS)
 
 _AUDIO_EXT = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".opus"}
 
@@ -25,7 +26,8 @@ _PATH_KEYS = ("path", "file", "filename", "filepath", "audio", "track")
 _LABEL_KEYS = ("dance", "label", "tag", "class", "category", "type")
 
 
-def load_index(index_path: str, audio_root: str | None = None) -> list[tuple[str, str]]:
+def load_index(index_path: str, audio_root: str | None = None,
+               collapse_dupes: bool = True) -> list[tuple[str, str]]:
     """Return a list of (absolute_audio_path, dance_label).
 
     Accepts three layouts, auto-detected:
@@ -33,28 +35,31 @@ def load_index(index_path: str, audio_root: str | None = None) -> list[tuple[str
       * JSON     list of objects with path-ish and label-ish keys
       * directory  laid out as <root>/<dance>/<file>.mp3  (subdir == label)
     Paths are resolved against `audio_root` (default: the index file's directory).
+
+    collapse_dupes (default on): keep only ONE copy per acoustic-duplicate group listed in
+    data/dup_groups.json, so a recording released on several albums trains once instead of N
+    times. No-op if the manifest is absent. Pass False for tools that need every copy.
     """
     if os.path.isdir(index_path):
-        return _from_dir(index_path)
-
-    root = audio_root or os.path.dirname(os.path.abspath(index_path))
-    ext = os.path.splitext(index_path)[1].lower()
-    rows = _read_json(index_path) if ext == ".json" else _read_table(index_path)
-
-    pairs = []
-    for r in rows:
-        p = _pick(r, _PATH_KEYS)
-        lab = _pick(r, _LABEL_KEYS)
-        if not p or not lab:
-            continue
-        ap = p if os.path.isabs(p) else os.path.join(root, p)
-        pairs.append((ap, str(lab).strip()))
-    if not pairs:
-        raise ValueError(
-            f"No (path,label) rows parsed from {index_path}. "
-            f"Expected a path-like column ({_PATH_KEYS}) and a label-like column ({_LABEL_KEYS})."
-        )
-    return pairs
+        pairs = _from_dir(index_path)
+    else:
+        root = audio_root or os.path.dirname(os.path.abspath(index_path))
+        ext = os.path.splitext(index_path)[1].lower()
+        rows = _read_json(index_path) if ext == ".json" else _read_table(index_path)
+        pairs = []
+        for r in rows:
+            p = _pick(r, _PATH_KEYS)
+            lab = _pick(r, _LABEL_KEYS)
+            if not p or not lab:
+                continue
+            ap = p if os.path.isabs(p) else os.path.join(root, p)
+            pairs.append((ap, str(lab).strip()))
+        if not pairs:
+            raise ValueError(
+                f"No (path,label) rows parsed from {index_path}. "
+                f"Expected a path-like column ({_PATH_KEYS}) and a label-like column ({_LABEL_KEYS})."
+            )
+    return collapse_duplicates(pairs) if collapse_dupes else pairs
 
 
 def _pick(row: dict, keys) -> str | None:
@@ -142,14 +147,26 @@ def normalize_label(tag: str) -> str:
 # Label config (LABEL_ALIASES, DANCE_EQUIVALENCE, DANCE_SUBSUMES) lives in dances.py — imported
 # above. The derived lookups and expand_labels() stay here (logic, not config).
 _EQUIV_TO_CANON = {name: grp[0] for grp in DANCE_EQUIVALENCE for name in grp}
-_CANON_TO_GROUP = {grp[0]: list(grp) for grp in DANCE_EQUIVALENCE}
+
+
+def equiv_tags(label: str) -> list[str]:
+    """Genre tag(s) to write for an equivalence label (first member of a group = canonical):
+      * not in any equivalence group  -> [label]
+      * the canonical / a prediction  -> [canonical]           (untagged case: just the first)
+      * an existing non-first member  -> [label, canonical]    (keep it, also add the first)
+    """
+    canon = _EQUIV_TO_CANON.get(label)
+    if canon is None:
+        return [label]
+    return [canon] if label == canon else [label, canon]
 
 
 def expand_labels(label: str) -> list[str]:
-    """Predicted/canonical class -> all human dance labels it stands for: every
-    musical-equivalence sibling, plus any general dance those subsume into. Call at
-    OUTPUT time (predict/verify); training uses the collapsed canonical class only."""
-    out = list(_CANON_TO_GROUP.get(label, [label]))
+    """A class/label -> the human dance labels to write. Equivalence resolves via equiv_tags
+    (canonical only, or existing-member + canonical); a specific dance that subsumes into a
+    general one also emits the general. Call at OUTPUT time (predict/verify); training uses the
+    collapsed canonical class only."""
+    out = equiv_tags(label)
     for name in list(out):                       # subsumption is shallow; one pass
         gen = DANCE_SUBSUMES.get(name)
         if gen and gen not in out:
@@ -157,20 +174,8 @@ def expand_labels(label: str) -> list[str]:
     return out
 
 
-# Junk / non-dance tags dropped entirely (neither trained nor held out).
-DROP_LABELS = {"Balfolk"}
-
-# Suite/medley labels: one recording strings several movements together (Ton Simpl -> Ton Double
-# -> Bal ...), so a clip is only one movement, mislabeled as the whole suite. Matched EXACTLY (not
-# substring) so movement labels like "Suite Plinn Ton Simpl" are kept as clean single-movement data.
-# Excluded from training (routed to combos.csv), kept for whole-track inference.
-# NOTE: "Plinn", "Gavotte des montagnes" (bare) and "Trikot de kas abarh" are excluded provisionally
-# but UNCERTAIN (may be single movements / standalone) — see data/to_verify.md.
-MEDLEY_LABELS = {
-    "Suite Plinn", "Suite Gavottes des montagnes",
-    "Plinn", "Gavotte des montagnes",     # bare names: probably medleys/ton-simpl — verify
-    "Trikot de kas abarh",                 # maybe standalone — verify
-}
+# DROP_LABELS (junk) and MEDLEY_LABELS (suite/medley, held out of training) now live in
+# dances.yaml and are imported at the top of this module.
 
 
 def is_combo(tag: str) -> bool:
@@ -232,13 +237,30 @@ def write_index(pairs: list[tuple[str, str]], out_path: str) -> None:
 
 
 def filter_rare(pairs: list[tuple[str, str]], min_per_class: int) -> tuple[list, list[str]]:
-    """Drop classes with fewer than `min_per_class` tracks. Returns (kept, dropped_labels)."""
-    counts = defaultdict(int)
-    for _, lab in pairs:
-        counts[lab] += 1
+    """Handle under-represented dances, then drop what's still too rare.
+
+    A rare dance (< min_per_class) that has a DANCE_SUBSUMES parent is RELABELED to that parent
+    so its tracks train the broader class instead of being lost (e.g. a handful of 'La Gavre'
+    train as 'Jig'). A dance at or above the threshold keeps its own class. After salvaging,
+    any class still below the threshold is dropped. Returns (kept_pairs, dropped_labels).
+    """
+    counts = Counter(l for _, l in pairs)
+    salvaged = [(p, DANCE_SUBSUMES[l] if counts[l] < min_per_class and l in DANCE_SUBSUMES else l)
+                for p, l in pairs]
+    counts = Counter(l for _, l in salvaged)
     dropped = sorted(l for l, c in counts.items() if c < min_per_class)
-    kept = [(p, l) for p, l in pairs if counts[l] >= min_per_class]
+    kept = [(p, l) for p, l in salvaged if counts[l] >= min_per_class]
     return kept, dropped
+
+
+def rare_orphans(pairs: list[tuple[str, str]], min_per_class: int) -> list[tuple[str, int]]:
+    """Dances that filter_rare drops with NO subsumption rescue: count < min_per_class AND the
+    label has no DANCE_SUBSUMES parent. These contribute nothing to training — candidates for a
+    new subsumption. Returns [(label, count)] sorted by count (fewest first), then name."""
+    counts = Counter(l for _, l in pairs)
+    orphans = [(l, c) for l, c in counts.items()
+               if c < min_per_class and l not in DANCE_SUBSUMES]
+    return sorted(orphans, key=lambda x: (x[1], x[0]))
 
 
 def track_split(pairs: list[tuple[str, str]], test_size: float = 0.2,
@@ -298,6 +320,42 @@ def track_key(path: str) -> str:
     return ap
 
 
+_DUP_MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "dup_groups.json")
+
+
+def _canon_path(p: str) -> str:
+    return os.path.abspath(os.path.expanduser(p))
+
+
+def load_dup_groups(path: str | None = None) -> list[list[str]]:
+    """Acoustic-duplicate groups (same recording, several files) from the manifest written by
+    src/find_dupes.py. [] if the manifest doesn't exist yet."""
+    path = path or _DUP_MANIFEST
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        obj = json.load(f)
+    return obj["groups"] if isinstance(obj, dict) else obj
+
+
+def collapse_duplicates(pairs, groups: list[list[str]] | None = None):
+    """Keep ONE copy per acoustic-duplicate group so a recording released on multiple albums
+    trains once, not N times. Files in no group pass through unchanged; the label is untouched.
+    The kept copy is the lexicographically-first of a group's members that are actually in
+    `pairs` (deterministic, and — since balfolk sorts before workshop — prefers the reference copy)."""
+    groups = load_dup_groups() if groups is None else groups
+    if not groups:
+        return pairs
+    gid = {_canon_path(m): i for i, members in enumerate(groups) for m in members}
+    present = defaultdict(list)
+    for p, _ in pairs:
+        g = gid.get(_canon_path(p))
+        if g is not None:
+            present[g].append(p)
+    drop = {_canon_path(p) for ps in present.values() for p in sorted(ps, key=_canon_path)[1:]}
+    return [(p, l) for p, l in pairs if _canon_path(p) not in drop]
+
+
 def group_split(pairs, test_size: float = 0.2, seed: int = 0) -> tuple[list, list]:
     """Split so NO ARTIST is in both train and test — the honest split (random track-split
     leaks artist/production style and overstates accuracy by ~0.3 macro-F1 on this data)."""
@@ -320,6 +378,26 @@ def _selfcheck() -> None:
     assert dropped == ["rare_dance"], dropped
     assert len(kept) == 30
 
+    # filter_rare salvages a rare SUBSUMABLE dance into its parent instead of dropping it:
+    # 'La Gavre' (1 track, < min) -> 'Jig'; a plain rare dance with no parent is still dropped.
+    sp = [("j/0.mp3", "Jig"), ("j/1.mp3", "Jig"), ("g/0.mp3", "La Gavre"), ("x/0.mp3", "obscure")]
+    kept_s, dropped_s = filter_rare(sp, min_per_class=2)
+    assert dropped_s == ["obscure"], dropped_s
+    assert sorted(l for _, l in kept_s) == ["Jig", "Jig", "Jig"], kept_s  # La Gavre folded into Jig
+
+    # rare_orphans: rare with NO subsumes parent = orphan; rare WITH a parent (La Gavre) is not.
+    orph = rare_orphans(sp, min_per_class=2)
+    assert orph == [("obscure", 1)], orph          # La Gavre excluded (it has a subsumes parent)
+
+    # collapse_duplicates: one copy per acoustic-dup group trains; the reference (sorts first) is kept
+    dp = [("/m/balfolk-source-data/A/x.mp3", "Wals"),
+          ("/m/workshop-source-data/B/x.mp3", "Wals"),   # same recording, other album
+          ("/m/workshop-source-data/C/solo.mp3", "Polka")]
+    groups = [["/m/balfolk-source-data/A/x.mp3", "/m/workshop-source-data/B/x.mp3"]]
+    col = collapse_duplicates(dp, groups)
+    assert [p for p, _ in col] == ["/m/balfolk-source-data/A/x.mp3", "/m/workshop-source-data/C/solo.mp3"], col
+    assert collapse_duplicates(dp, []) == dp        # no manifest -> no-op
+
     tr, te = track_split(kept, test_size=0.2, seed=1)
     trp = [p for p, _ in tr]
     tep = [p for p, _ in te]
@@ -341,9 +419,12 @@ def _selfcheck() -> None:
     assert not is_combo("Mazurka in 5/11") and not is_combo("Wals in 5/11")
     assert is_combo("Mazurka in 5/11 / Scottish")  # dance-slash survives after stripping 5/11
 
-    # label expansion: equivalence expands to all siblings; subsumption adds the general one-way
-    assert set(expand_labels("Branle de Noirmoutier")) == {
-        "Branle de Noirmoutier", "Branle de l'épine", "Ronde de l'épine"}
+    # equivalence output: canonical (or a prediction) writes ONLY the first member;
+    # an existing NON-first member keeps itself and also gets the first added.
+    assert expand_labels("Branle de Noirmoutier") == ["Branle de Noirmoutier"]   # canonical -> first only
+    assert equiv_tags("Ronde de l'épine") == ["Ronde de l'épine", "Branle de Noirmoutier"]  # non-first + first
+    assert equiv_tags("Mazurka") == ["Mazurka"]                                  # not an equivalence
+    # subsumption adds the general one-way (a specific that kept its own class)
     assert expand_labels("Bourrée de la Grand Potterie") == [
         "Bourrée de la Grand Potterie", "Bourrée in 3"]
     assert expand_labels("Bourrée in 3") == ["Bourrée in 3"]   # general does NOT expand back

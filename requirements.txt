@@ -17,6 +17,8 @@ scikit-learn       # baseline head (LogisticRegression) + metrics
 joblib             # model artifact (de)serialization
 panns_inference    # default pretrained audio backbone (AudioSet CNN14, 2048-d)
 mutagen            # in-place genre-tag writes for the verification tool (src/verify.py)
+anthropic          # Claude API: web-lookup of dances for untagged tracks (src/web_lookup.py)
+pyyaml             # loads the dance config (src/dances.yaml) via src/dances.py
 
 # torch / torchaudio: install via the cu128 index above, not from here.
 # cleanlab        # Stage 2 label cleaning — uncomment when you get there.
